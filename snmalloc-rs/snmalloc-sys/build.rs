@@ -86,7 +86,7 @@ impl BuildConfig {
         #[cfg(not(feature = "build_cc"))]
         let builder = Config::new(&source_root);
 
-        let mut config = Self {
+        let config = Self {
             debug,
             optim_level: env::var("OPT_LEVEL")
                 .map(|v| format!("-O{}", v))
@@ -109,52 +109,37 @@ impl BuildConfig {
             builder,
             compiler: Compiler::Unknown,
         };
-        config.compiler = config.detect_compiler();
-        config.embed_build_info();
         config
     }
 
+    #[cfg(feature = "build_cc")]
     fn detect_compiler(&self) -> Compiler {
-        // Check MSYSTEM for MSYS2 environments
-        if let Some(msystem) = &self.msystem {
-            match msystem.as_str() {
-                "CLANG64" | "CLANGARM64" => return Compiler::Clang,
-                "MINGW64" | "UCRT64" => return Compiler::Gcc,
-                _ => {}
-            }
-        }
-
-        // Check target environment
-        if let Ok(env) = env::var("CARGO_CFG_TARGET_ENV") {
-            match env.as_str() {
-                "msvc" => return Compiler::Msvc,
-                "gnu" => return Compiler::Gcc,
-                _ => {}
-            }
-        }
-
-        // Check CC environment variable
-        if let Ok(cc) = env::var("CC") {
-            let cc = cc.to_lowercase();
-            if cc.contains("clang") {
-                return Compiler::Clang;
-            } else if cc.contains("gcc") {
-                return Compiler::Gcc;
-            }
-        }
-
-        // Default based on platform and target
-        if self.target.contains("msvc") {
+        // The target ABI does not identify the selected C++ compiler.
+        let tool = self.builder.try_get_compiler()
+            .expect("failed to resolve the snmalloc C++ compiler");
+        if tool.is_like_clang() {
+            Compiler::Clang
+        } else if tool.is_like_msvc() {
             Compiler::Msvc
-        } else if cfg!(windows) {
-            Compiler::Gcc // Assume GCC for non-MSVC Windows environments
-        } else if cfg!(unix) {
-            Compiler::Clang // Default to Clang for Unix-like systems
+        } else if tool.is_like_gnu() {
+            Compiler::Gcc
         } else {
             Compiler::Unknown
         }
     }
 
+    #[cfg(not(feature = "build_cc"))]
+    fn detect_compiler(&self) -> Compiler {
+        // CMake has already applied the toolchain file and resolved CXX.
+        let id = std::fs::read_to_string(Path::new(&self.out_dir).join("snmalloc-cxx-id.txt"))
+            .expect("CMake did not report the snmalloc C++ compiler");
+        match id.trim() {
+            "Clang" | "AppleClang" => Compiler::Clang,
+            "GNU" => Compiler::Gcc,
+            "MSVC" => Compiler::Msvc,
+            _ => Compiler::Unknown,
+        }
+    }
 
     fn embed_build_info(&self) {
         let build_info = [
@@ -370,10 +355,24 @@ fn configure_platform(config: &mut BuildConfig) {
         config.builder.flag_if_supported("-march=native");
     }
 
-    // GCC LTO support - ensure fat LTO objects are created so they can be used by linkers that don't support LTO plugin
-    if config.features.lto && matches!(config.compiler, Compiler::Gcc) && !config.is_msvc() {
-        #[cfg(feature = "build_cc")]
-        config.builder.flag_if_supported("-ffat-lto-objects");
+    #[cfg(feature = "build_cc")]
+    if config.features.lto && config.compiler == Compiler::Gcc && !config.is_msvc() {
+        // Keep native code for final linkers without the GCC LTO plugin.
+        if config.is_linux() {
+            config.builder.flag("-flto").flag("-ffat-lto-objects");
+        } else {
+            config.builder.flag_if_supported("-ffat-lto-objects");
+        }
+    }
+    #[cfg(not(feature = "build_cc"))]
+    if config.is_linux() {
+        config.builder.define_bool("SNMALLOC_RUST_GNU_LTO", config.features.lto);
+    }
+
+    #[cfg(feature = "build_cc")]
+    if !config.debug {
+        // Match CMake's Release assertion policy on every target.
+        config.builder.define("NDEBUG", None);
     }
 
     // Platform-specific configurations
@@ -489,6 +488,12 @@ fn configure_platform(config: &mut BuildConfig) {
             config.builder.define("SNMALLOC_HAS_LINUX_RANDOM_H", None);
             config.builder.define("SNMALLOC_PLATFORM_HAS_GETENTROPY", None);
         }
+        #[cfg(feature = "build_cc")]
+        if config.is_linux() && config.is_gnu() {
+            // Match CMake's glibc thread cleanup, without assuming it on musl.
+            config.builder.define("SNMALLOC_USE_CXX11_THREAD_ATEXIT_DIRECT", None);
+        }
+
     }
 
     // Feature configurations
@@ -625,7 +630,7 @@ fn configure_linking(config: &BuildConfig) {
                 println!("cargo:rustc-link-lib=atomic");
             }
         }
-        _ if cfg!(target_os = "freebsd") => {
+        _ if matches!(config.target_os.as_str(), "freebsd" | "macos" | "openbsd") => {
             println!("cargo:rustc-link-lib=c++");
         }
         _ if config.is_linux() => {
@@ -643,18 +648,13 @@ fn configure_linking(config: &BuildConfig) {
                 println!("cargo:rustc-link-lib=gcc");
             }
         }
-        _ if config.is_unix() && !cfg!(any(target_os = "macos", target_os = "freebsd")) => {
+        _ if config.is_unix() => {
             if config.is_gnu() {
                 println!("cargo:rustc-link-lib=c_nonshared");
             }
         }
         _ if !config.is_windows() => {
-            let cxxlib = if cfg!(any(target_os = "macos", target_os = "openbsd")) {
-                "c++"
-            } else {
-                "stdc++"
-            };
-            println!("cargo:rustc-link-lib={}", cxxlib);
+            println!("cargo:rustc-link-lib=stdc++");
         }
         _ => {}
     }
@@ -672,6 +672,17 @@ fn main() {
         .configure_cpp(config.debug, &config.source_root)
         .configure_output_dir(&config.out_dir);
 
+    #[cfg(feature = "build_cc")]
+    {
+        config.compiler = config.detect_compiler();
+    }
+
+    #[cfg(not(feature = "build_cc"))]
+    config.builder.define(
+        "SNMALLOC_RUST_CXX_ID_FILE",
+        Path::new(&config.out_dir).join("snmalloc-cxx-id.txt").as_os_str(),
+    );
+
     // Apply all configurations
     configure_platform(&mut config);
 
@@ -682,6 +693,11 @@ fn main() {
     println!("cargo:rustc-link-search={}/build/Debug", config.out_dir);
     println!("cargo:rustc-link-search={}/build/Release", config.out_dir);
     let mut _dst = config.builder.build_lib(&config.target_lib);
+    #[cfg(not(feature = "build_cc"))]
+    {
+        config.compiler = config.detect_compiler();
+    }
+    config.embed_build_info();
     
     if config.is_linux() {
         // Use whole-archive to ensure all symbols (including FFI exports) are included

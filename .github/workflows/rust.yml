@@ -71,6 +71,54 @@ jobs:
     - name: Run tests
       run: cargo test ${{ matrix.release.flag }} --all ${{ matrix.features.args }}
 
+  linux-arm64:
+    name: Rust Linux AArch64 without system lld
+    runs-on: ubuntu-24.04-arm
+    container: ubuntu:24.04
+    defaults:
+      run:
+        shell: bash
+    env:
+      CC: gcc
+      CXX: g++
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: gcc
+    steps:
+    - name: Install the GNU toolchain
+      run: |
+        apt-get update
+        apt-get install -y --no-install-recommends build-essential binutils ca-certificates cmake curl git
+        curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.95.0
+        echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Verify the premise of #917
+      run: |
+        test "$(uname -m)" = aarch64
+        printf 'int main(void) { return 0; }\n' > /tmp/link-probe.c
+        gcc /tmp/link-probe.c -o /tmp/link-probe
+        # Test the driver, not the presence of a binary on PATH.
+        if gcc -fuse-ld=lld /tmp/link-probe.c -o /tmp/lld-probe 2>/tmp/lld-probe.log; then
+          echo "lld is usable; this job would not catch #917" >&2
+          exit 1
+        fi
+        grep -Eq "cannot find .ld|cannot execute .ld" /tmp/lld-probe.log
+    - name: Test Rust and verify GCC LTO objects for both builders
+      working-directory: snmalloc-rs
+      run: |
+        cargo test --workspace
+        for backend in cmake cc; do
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/snmalloc-$backend"
+          features=lto
+          if [[ "$backend" == cc ]]; then features="build_cc lto"; fi
+          cargo test --workspace --release --features "$features"
+          archive=$(find "$CARGO_TARGET_DIR" -name libsnmallocshim-rust.a -print -quit)
+          test -n "$archive"
+          readelf -SW "$archive" > "$CARGO_TARGET_DIR/archive-sections.txt"
+          # A fat object must contain both GCC IR and native machine code.
+          grep -q '\.gnu\.lto_' "$CARGO_TARGET_DIR/archive-sections.txt"
+          sed -E 's/^ *\[ *[0-9]+\] +//' "$CARGO_TARGET_DIR/archive-sections.txt" |
+            awk '$1 ~ /^\.text($|\.)/ && $5 !~ /^0+$/ {native=1} END {exit !native}'
+        done
+
   allocator-api-compatibility:
     runs-on: ubuntu-latest
     strategy:

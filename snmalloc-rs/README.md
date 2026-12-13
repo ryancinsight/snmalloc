@@ -25,7 +25,11 @@ There are the following features defined in this crate:
 - `check`: Enable extra checks to improve security, see upstream [security docs](https://github.com/microsoft/snmalloc/tree/main/docs/security).
   Note that the `memcpy` protection is not enabled in Rust.
 - `win8compat`: Improve compatibility for old Windows platforms (removing usages of `VirtualAlloc2` and other new APIs)
-- `lto`: Links with InterProceduralOptimization/LinkTimeOptimization
+- `lto`: Enables native IPO/LTO on MSVC. On Linux with GCC,
+  both native builders produce fat LTO objects (GCC IR plus native code).
+  The final linker needs the GCC LTO plugin to optimize the IR; other linkers
+  can use the native code. This feature does not inject Clang ThinLTO flags
+  or choose a linker for the Rust application.
 - `notls`: Enables to be loaded dynamically, thus disable tls.
 - `stats`: Enables allocation statistics.
 - `libc-api`: Enables libc API backed by snmalloc.

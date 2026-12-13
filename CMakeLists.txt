@@ -808,6 +808,16 @@ if(NOT SNMALLOC_HEADER_ONLY_LIBRARY)
     compile(snmallocshim-rust STATIC ${RUST})
     compile(snmallocshim-checks-rust STATIC ${RUST})
     target_compile_definitions(snmallocshim-checks-rust PRIVATE SNMALLOC_CHECK_CLIENT)
+    if(DEFINED SNMALLOC_RUST_CXX_ID_FILE)
+      file(WRITE "${SNMALLOC_RUST_CXX_ID_FILE}" "${CMAKE_CXX_COMPILER_ID}\n")
+    endif()
+    if(SNMALLOC_RUST_GNU_LTO AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
+       AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+      # Preserve native code for final linkers that cannot consume GCC IR.
+      foreach(target snmallocshim-rust snmallocshim-checks-rust)
+        target_compile_options(${target} PRIVATE -flto -ffat-lto-objects)
+      endforeach()
+    endif()
   endif()
 
   if (SNMALLOC_BUILD_TESTING)
