@@ -62,7 +62,9 @@ jobs:
         ref: 9d4dab7abd74af4972082cc0d49ab37ca06f5f42
         persist-credentials: false
     - name: Verify the checked-out source tree
-      run: test "$(git rev-parse HEAD^{tree})" = 19d485271dda833438c107b9163a804c9f7143ee
+      run: |
+        # Checkout marks the path safe only in its temporary Git config.
+        test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse 'HEAD^{tree}')" = 19d485271dda833438c107b9163a804c9f7143ee
     - name: Verify the premise of #917
       run: |
         test "$(uname -m)" = aarch64
@@ -86,9 +88,11 @@ jobs:
           archive=$(find "$CARGO_TARGET_DIR" -name libsnmallocshim-rust.a -print -quit)
           test -n "$archive"
           readelf -SW "$archive" > "$CARGO_TARGET_DIR/archive-sections.txt"
-          # A fat object must contain both GCC IR and native machine code.
-          grep -q '\.gnu\.lto_' "$CARGO_TARGET_DIR/archive-sections.txt"
+          # Check that a single object member contains both IR and native instructions.
           sed -E 's/^ *\[ *[0-9]+\] +//' "$CARGO_TARGET_DIR/archive-sections.txt" |
-            awk '$1 ~ /^\.text($|\.)/ && $5 !~ /^0+$/ {native=1} END {exit !native}'
+            awk '/^File: / {member++; next}
+                 member && $1 ~ /^\.gnu\.lto_/ && $5 ~ /[1-9a-fA-F]/ {ir[member]=1}
+                 member && $1 ~ /^\.text($|\.)/ && $5 ~ /[1-9a-fA-F]/ {native[member]=1}
+                 END {for (m in ir) if (native[m]) exit 0; exit 1}'
         done
 
