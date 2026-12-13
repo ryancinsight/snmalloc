@@ -40,6 +40,7 @@ jobs:
           cargo test --workspace --release --features "$FEATURES"
   linux-arm64:
     name: Rust Linux AArch64 without system lld
+    timeout-minutes: 25
     runs-on: ubuntu-24.04-arm
     container: ubuntu:24.04
     defaults:
@@ -60,6 +61,8 @@ jobs:
       with:
         ref: 9d4dab7abd74af4972082cc0d49ab37ca06f5f42
         persist-credentials: false
+    - name: Verify the checked-out source tree
+      run: test "$(git rev-parse HEAD^{tree})" = 19d485271dda833438c107b9163a804c9f7143ee
     - name: Verify the premise of #917
       run: |
         test "$(uname -m)" = aarch64
