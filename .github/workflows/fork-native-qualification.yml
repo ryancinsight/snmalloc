@@ -17,12 +17,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 9d4dab7abd74af4972082cc0d49ab37ca06f5f42
+          ref: 8bd51f4e04e00a6d1aedd1f51fb4ac52565f82d3
           persist-credentials: false
       - name: Verify native platform and source
         shell: bash
         run: |
-          test "$(git rev-parse HEAD^{tree})" = 19d485271dda833438c107b9163a804c9f7143ee
+          test "$(git rev-parse HEAD^{tree})" = 0057b8778eab62e14c746435a2e491ee640f0d26
           uname -a
           rustc -vV
           cmake --version
@@ -37,7 +37,7 @@ jobs:
           FEATURES: ${{ matrix.features }}
         run: |
           cargo test --workspace
-          cargo test --workspace --release --features "$FEATURES"
+          cargo test --workspace --release --features "$FEATURES libc-api"
   linux-arm64:
     name: Rust Linux AArch64 without system lld
     timeout-minutes: 25
@@ -59,12 +59,12 @@ jobs:
         echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        ref: 9d4dab7abd74af4972082cc0d49ab37ca06f5f42
+        ref: 8bd51f4e04e00a6d1aedd1f51fb4ac52565f82d3
         persist-credentials: false
     - name: Verify the checked-out source tree
       run: |
         # Checkout marks the path safe only in its temporary Git config.
-        test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse 'HEAD^{tree}')" = 19d485271dda833438c107b9163a804c9f7143ee
+        test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse 'HEAD^{tree}')" = 0057b8778eab62e14c746435a2e491ee640f0d26
     - name: Verify the premise of #917
       run: |
         test "$(uname -m)" = aarch64
@@ -84,7 +84,7 @@ jobs:
           export CARGO_TARGET_DIR="$RUNNER_TEMP/snmalloc-$backend"
           features=lto
           if [[ "$backend" == cc ]]; then features="build_cc lto"; fi
-          cargo test --workspace --release --features "$features"
+          cargo test --workspace --release --features "$features libc-api"
           archive=$(find "$CARGO_TARGET_DIR" -name libsnmallocshim-rust.a -print -quit)
           test -n "$archive"
           readelf -SW "$archive" > "$CARGO_TARGET_DIR/archive-sections.txt"
@@ -96,3 +96,29 @@ jobs:
                  END {for (m in ir) if (native[m]) exit 0; exit 1}'
         done
 
+
+  paired-benchmark:
+    name: "Paired backend benchmark / ${{ matrix.os }}"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 8bd51f4e04e00a6d1aedd1f51fb4ac52565f82d3
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: harness
+          persist-credentials: false
+      - name: Measure both backends on the same runner
+        shell: bash
+        run: |
+          test "$(git -C source rev-parse 'HEAD^{tree}')" = 0057b8778eab62e14c746435a2e491ee640f0d26
+          uname -a
+          rustc -vV
+          python harness/.github/snmalloc-qualification/measure.py

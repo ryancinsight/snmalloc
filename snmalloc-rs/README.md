@@ -30,9 +30,15 @@ There are the following features defined in this crate:
   The final linker needs the GCC LTO plugin to optimize the IR; other linkers
   can use the native code. This feature does not inject Clang ThinLTO flags
   or choose a linker for the Rust application.
+  For explicitly injected Clang ThinLTO, use an LLVM-bitcode-capable linker
+  for the final Rust binaries and doctests (set the target Rust flags and
+  `RUSTDOCFLAGS` as needed). If CMake compiles its toolchain probe with ThinLTO
+  as well, its C and C++ compiler drivers must also be able to select that linker.
 - `notls`: Enables to be loaded dynamically, thus disable tls.
 - `stats`: Enables allocation statistics.
-- `libc-api`: Enables libc API backed by snmalloc.
+- `libc-api`: Enables the prefixed libc ABI backed by snmalloc. Both native
+  builders provide `sn_reallocarr` and `sn_reallocarray`; the unprefixed
+  standalone C allocator still honors its own CMake export options.
 - `usewait-on-address`: Enable `WaitOnAddress` support on Windows (enabled by default).
 - `tracing`: Enable structured tracing/logging.
 - `fuzzing`: Enable fuzzing support.

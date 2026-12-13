@@ -1,0 +1,21 @@
+[package]
+name = "snmalloc-parity-witness"
+version = "0.0.0"
+edition = "2024"
+autobins = false
+
+[workspace]
+
+[[bin]]
+name = "single"
+path = "single.rs"
+[[bin]]
+name = "remote"
+path = "remote.rs"
+
+[dependencies]
+snmalloc-rs = { path = "../../../source/snmalloc-rs", features = ["lto", "libc-api"] }
+
+[profile.release]
+debug = false
+strip = "symbols"

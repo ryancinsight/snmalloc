@@ -70,6 +70,9 @@ jobs:
       run: cargo build ${{ matrix.release.flag }} --verbose ${{ matrix.features.args }}
     - name: Run tests
       run: cargo test ${{ matrix.release.flag }} --all ${{ matrix.features.args }}
+    - name: Verify the linked libc ABI with LTO
+      if: matrix.rust == 'stable' && matrix.release.name == 'release' && (matrix.features.name == 'lto' || matrix.features.name == 'build_cc-lto')
+      run: cargo test -p snmalloc-sys --release ${{ matrix.features.args }} --features libc-api
 
   linux-arm64:
     name: Rust Linux AArch64 without system lld
@@ -93,6 +96,7 @@ jobs:
     - name: Verify the premise of #917
       run: |
         test "$(uname -m)" = aarch64
+        # Establish that the toolchain works before testing the missing linker.
         printf 'int main(void) { return 0; }\n' > /tmp/link-probe.c
         gcc /tmp/link-probe.c -o /tmp/link-probe
         # Test the driver, not the presence of a binary on PATH.
@@ -113,10 +117,13 @@ jobs:
           archive=$(find "$CARGO_TARGET_DIR" -name libsnmallocshim-rust.a -print -quit)
           test -n "$archive"
           readelf -SW "$archive" > "$CARGO_TARGET_DIR/archive-sections.txt"
-          # A fat object must contain both GCC IR and native machine code.
-          grep -q '\.gnu\.lto_' "$CARGO_TARGET_DIR/archive-sections.txt"
+          # The same member must contain both GCC IR and native machine code.
           sed -E 's/^ *\[ *[0-9]+\] +//' "$CARGO_TARGET_DIR/archive-sections.txt" |
-            awk '$1 ~ /^\.text($|\.)/ && $5 !~ /^0+$/ {native=1} END {exit !native}'
+            awk '/^File: / {member++; next}
+                 member && $1 ~ /^\.gnu\.lto_/ && $5 ~ /[1-9a-fA-F]/ {ir[member]=1}
+                 member && $1 ~ /^\.text($|\.)/ && $5 ~ /[1-9a-fA-F]/ {native[member]=1}
+                 END {for (m in ir) if (native[m]) exit 0; exit 1}'
+          cargo test -p snmalloc-sys --release --features "$features libc-api"
         done
 
   allocator-api-compatibility:

@@ -131,6 +131,29 @@ mod rust_tests {
 mod libc_tests {
     use super::*;
 
+    extern "C" {
+        fn sn_reallocarray(ptr: *mut c_void, count: usize, size: usize) -> *mut c_void;
+        fn sn_reallocarr(ptr: *mut c_void, count: usize, size: usize) -> core::ffi::c_int;
+    }
+
+    // Link both prefixed symbols and check successful growth preserves the payload.
+    #[test]
+    fn array_reallocation_symbols_are_available() {
+        unsafe {
+            let ptr = sn_malloc(8);
+            assert!(!ptr.is_null());
+            *ptr.cast::<u8>() = 0x5a;
+            let mut grown = sn_reallocarray(ptr, 4, 8);
+            assert!(!grown.is_null());
+            assert_eq!(*grown.cast::<u8>(), 0x5a);
+            let slot = (&mut grown as *mut *mut c_void).cast::<c_void>();
+            assert_eq!(sn_reallocarr(slot, 8, 8), 0);
+            assert!(!grown.is_null());
+            assert_eq!(*grown.cast::<u8>(), 0x5a);
+            sn_free(grown);
+        }
+    }
+
     #[test]
     fn it_frees_memory_sn_malloc() {
         let ptr = unsafe { sn_malloc(8) } as *mut u8;

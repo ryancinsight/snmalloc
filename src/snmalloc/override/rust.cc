@@ -2,6 +2,10 @@
 
 // The libc API provided by malloc.cc will always be mangled per above.
 #ifdef SNMALLOC_RUST_LIBC_API
+// Standalone C allocator options do not govern the prefixed Rust C ABI.
+// Keep the existing cc exports available to Rust consumers of either builder.
+#  undef SNMALLOC_NO_REALLOCARR
+#  undef SNMALLOC_NO_REALLOCARRAY
 #  include "malloc.cc"
 #else
 #  include "snmalloc/snmalloc.h"
