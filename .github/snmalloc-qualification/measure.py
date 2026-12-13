@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 from statistics import median
 import subprocess
+import sys
 
 root = Path(__file__).resolve().parent
 targets = {name: root / f"target-{name}" for name in ("cmake", "cc")}
@@ -42,3 +43,26 @@ for workload, expected in (("single", 3264000000), ("remote", 267386880)):
             ratios.append(ratio)
             print(f"{workload} pair={i-1} cmake={times['cmake']:.4f} cc={times['cc']:.4f} cc/cmake={ratio:.4f}", flush=True)
     print(f"RESULT {workload} ns/pair cmake={median(samples['cmake']):.4f} cc={median(samples['cc']):.4f} median_paired_cc/cmake={median(ratios):.4f}", flush=True)
+
+# Compare native artifacts only after timing so diagnostic builds cannot skew samples.
+if sys.platform == "darwin":
+    repeat = root / "target-cmake-repeat"
+    cargo("build", "--locked", "--release", "--target-dir", str(repeat))
+    print("::group::macOS toolchain", flush=True)
+    for cmd in (["xcrun", "clang++", "--version"], ["xcrun", "--show-sdk-path"],
+                ["cmake", "--version"], ["cargo", "tree", "--locked", "-e", "features",
+                 "--manifest-path", str(manifest), "--features", "snmalloc-rs/build_cc"]):
+        subprocess.run(cmd, check=True)
+    print("::endgroup::", flush=True)
+    for backend, target in (*targets.items(), ("cmake-repeat", repeat)):
+        for workload in ("single", "remote"):
+            path = target / "release" / workload
+            binary = path.read_bytes()
+            print(f"::group::Mach-O {workload} {backend} bytes={len(binary)} sha256={hashlib.sha256(binary).hexdigest()}", flush=True)
+            for tool, option in (("otool", "-L"), ("otool", "-l"), ("nm", "-um")):
+                subprocess.run(["xcrun", tool, option, str(path)], check=True)
+            print("::endgroup::", flush=True)
+        for archive in sorted((target / "release" / "build").glob("snmalloc-sys-*/out/**/libsnmallocshim-rust.a")):
+            print(f"::group::Native shim symbols {backend} {archive.name}", flush=True)
+            subprocess.run(["xcrun", "nm", "-gU", str(archive)], check=True)
+            print("::endgroup::", flush=True)
